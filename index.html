@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>HouseMate</title>
+<style>
+:root{--bg:#f4f6f4;--card:#fff;--tx:#1f2a24;--mu:#6b7a72;--g:#3f8f6b;--gl:#e3f1ea;--bd:#e1e7e3;--red:#c0392b}
+@media (prefers-color-scheme:dark){:root{--bg:#141a17;--card:#1d2621;--tx:#e8efea;--mu:#93a39a;--g:#5cb88c;--gl:#25382e;--bd:#2b3730;--red:#e57366}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font-family:"Segoe UI",Tahoma,Arial,sans-serif;padding-bottom:76px}
+header{background:var(--g);color:#fff;padding:14px 16px;display:flex;justify-content:space-between;align-items:center}
+header h1{font-size:19px;margin:0}
+select,input{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:9px 10px;max-width:100%}
+main{max-width:720px;margin:0 auto;padding:14px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:12px 14px;margin-bottom:10px}
+h2{font-size:16px;margin:14px 2px 8px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.mu{color:var(--mu);font-size:13px}
+button{font:inherit;border:0;border-radius:10px;padding:9px 14px;background:var(--g);color:#fff;cursor:pointer}
+button.s{background:var(--gl);color:var(--g)}
+.tag{background:var(--gl);color:var(--g);border-radius:20px;padding:2px 10px;font-size:12px}
+.late{color:var(--red)}
+.form{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.form input{flex:1;min-width:100px}
+nav{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--bd);display:flex;padding-bottom:env(safe-area-inset-bottom,0px)}
+nav button{flex:1;background:none;color:var(--mu);border-radius:0;padding:12px 2px;font-size:13px}
+nav button.on{color:var(--g);font-weight:700}
+.sec{display:none}.sec.on{display:block}
+.num{font-weight:700;font-size:18px}
+.msg{background:var(--gl);border-radius:10px;padding:8px 12px;margin-bottom:10px;font-size:14px}
+.code{font-family:monospace;font-size:20px;letter-spacing:3px;direction:ltr;display:inline-block}
+</style>
+</head>
+<body>
+<header><h1>🏠 HouseMate</h1><span id="who"></span></header>
+<main>
+<div id="top"></div>
+<section id="home" class="sec on"></section>
+<section id="tasks" class="sec"></section>
+<section id="shop" class="sec"></section>
+<section id="exp" class="sec"></section>
+<section id="log" class="sec"></section>
+</main>
+<nav id="nav"></nav>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js";
+import {getAuth,signInAnonymously,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js";
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,collection,doc,setDoc,getDoc,addDoc,updateDoc,deleteDoc,onSnapshot,query,orderBy,limit,writeBatch} from "https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js";
+
+const cfg={apiKey:"AIzaSyDM5qXiPSrMwODCkI55XJY6vsQKKE-u1ZY",authDomain:"housse-mate.firebaseapp.com",projectId:"housse-mate",storageBucket:"housse-mate.firebasestorage.app",messagingSenderId:"280498226348",appId:"1:280498226348:web:2fb0739f3499bcd0abcb09"};
+const app=initializeApp(cfg);
+const auth=getAuth(app);
+const db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})});
+
+function ls(k){try{return localStorage.getItem(k)}catch(e){return null}}
+function lset(k,v){try{if(v==null)localStorage.removeItem(k);else localStorage.setItem(k,v)}catch(e){}}
+let UID=null,H=ls("hm-house"),DAY=864e5,EX=0;
+const S={tab:"home",flt:"",members:[],tasks:[],items:[],exps:[],log:[],loaded:{},err:"",msg:"",house:null};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt=t=>new Date(t).toLocaleString("ar-MA",{dateStyle:"short",timeStyle:"short"});
+const col=n=>collection(db,"houses",H,n);
+const dref=(n,id)=>doc(db,"houses",H,n,id);
+const nm=id=>{const m=S.members.find(x=>x.id===id);return m?m.n:"—"};
+const me=()=>S.members.find(x=>x.id===UID);
+const cur=t=>{const n=S.members.length;return n?S.members[(t.t||0)%n].id:null};
+const nxt=t=>{const n=S.members.length;return n?S.members[((t.t||0)+1)%n].id:null};
+const due=t=>{const d=t.f==="يومية"?DAY:t.f==="أسبوعية"?7*DAY:30*DAY;return !t.last||Date.now()-t.last.at>d};
+const find=(a,id)=>a.find(x=>x.id===id);
+const isAdmin=()=>S.house&&S.house.admin===UID;
+function w(p){Promise.resolve(p).catch(e=>{S.msg="تعذر الحفظ: "+((e&&e.message)||"");render()})}
+const addLog=(type,txt)=>w(addDoc(col("log"),{type,uid:UID,txt,at:Date.now()}));
+function sub(name,q){onSnapshot(q,s=>{S[name]=s.docs.map(d=>({...d.data(),id:d.id}));S.loaded[name]=1;render()},e=>{S.err=(e&&e.message)||"خطأ";render()})}
+function startHouse(){
+ onSnapshot(doc(db,"houses",H),s=>{S.house=s.data()||null;render()});
+ sub("members",query(col("members"),orderBy("at")));
+ sub("tasks",query(col("tasks"),orderBy("at")));
+ sub("items",query(col("items"),orderBy("at")));
+ sub("log",query(col("log"),orderBy("at","desc"),limit(30)));
+}
+function lazyExp(){if(EX||!H)return;EX=1;sub("exps",query(col("exps"),orderBy("at","desc"),limit(100)))}
+function genCode(){const A="ABCDEFGHJKMNPQRSTUVWXYZ23456789",r=crypto.getRandomValues(new Uint8Array(8));return Array.from(r,x=>A[x%A.length]).join("")}
+async function createHouse(hn,un){
+ const code=genCode(),b=writeBatch(db),now=Date.now();H=code;
+ b.set(doc(db,"houses",code),{n:hn,admin:UID,at:now});
+ b.set(dref("members",UID),{n:un,at:now});
+ [["غسل المواعن","يومية"],["تنظيف المطبخ","أسبوعية"],["تنظيف الحمام","أسبوعية"],["إخراج النفايات","يومية"]].forEach((t,i)=>b.set(doc(col("tasks")),{n:t[0],f:t[1],t:i%3,last:null,at:now+i}));
+ ["جافيل","صابون المواعن","سنيكروا"].forEach((n,i)=>b.set(doc(col("items")),{n,need:1,at:now+i}));
+ await b.commit();lset("hm-house",code);startHouse();render();
+}
+async function joinHouse(code,un){
+ code=code.toUpperCase().replace(/\s/g,"");
+ H=code;
+ const s=await getDoc(doc(db,"houses",code));
+ if(!s.exists()){H=null;S.msg="الرمز غير صحيح";render();return}
+ await setDoc(dref("members",UID),{n:un,at:Date.now()});
+ lset("hm-house",code);startHouse();render();
+}
+const TABS=[["home","🏠","الرئيسية"],["tasks","✅","المهام"],["shop","🛒","المشتريات"],["exp","💰","المصاريف"],["log","📜","السجل"]];
+const SECS=["home","tasks","shop","exp","log"];
+function render(){
+ const keep={},fid=document.activeElement&&document.activeElement.id;
+ document.querySelectorAll("input,select").forEach(i=>{if(i.id)keep[i.id]=i.value});
+ let top="";
+ if(S.err)top+='<div class="msg late">'+esc(S.err)+"</div>";
+ if(S.msg)top+='<div class="msg">'+esc(S.msg)+"</div>";
+ $("top").innerHTML=top;
+ const clear=()=>SECS.forEach(k=>$(k).innerHTML="");
+ const show=()=>SECS.forEach(k=>$(k).className="sec"+(S.tab==k?" on":""));
+ if(!UID){clear();$("home").className="sec on";$("home").innerHTML='<div class="card mu">جاري الاتصال…</div>';$("nav").innerHTML="";return}
+ if(!H){
+  clear();$("nav").innerHTML="";$("home").className="sec on";
+  $("home").innerHTML='<h2>مرحبا بك فـ HouseMate 👋</h2><div class="card"><b>دار جديدة</b><div class="form" style="margin-top:8px"><input id="hn" placeholder="اسم الدار"><input id="un1" placeholder="سميتك"><button id="cb">إنشاء</button></div></div><div class="card"><b>عندي رمز دعوة</b><div class="form" style="margin-top:8px"><input id="hc" placeholder="الرمز" style="direction:ltr"><input id="un2" placeholder="سميتك"><button id="jb2">انضم</button></div></div>';
+  restore(keep,fid);return;
+ }
+ if(!S.loaded.members){clear();$("home").className="sec on";$("home").innerHTML='<div class="card mu">جاري التحميل…</div>';$("nav").innerHTML="";return}
+ const m=me();$("who").textContent=m?m.n:"";
+ if(!m){
+  clear();$("nav").innerHTML="";$("home").className="sec on";
+  $("home").innerHTML='<h2>شنو سميتك؟</h2><div class="card"><div class="form"><input id="jn" placeholder="الاسم"><button id="jb">انضم</button></div></div>';
+  restore(keep,fid);return;
+ }
+ $("nav").innerHTML=TABS.map(t=>'<button class="'+(S.tab==t[0]?"on":"")+'" data-tab="'+t[0]+'">'+t[1]+"<br>"+t[2]+"</button>").join("");
+ show();
+ const ad=isAdmin(),dueT=S.tasks.filter(due),need=S.items.filter(i=>i.need),tot=S.exps.reduce((a,e)=>a+e.amt,0);
+ let h='<h2>مهام اليوم</h2>'+(dueT.length?dueT.map(t=>'<div class="card row"><div>'+esc(t.n)+'<div class="mu">النوبة: <b>'+esc(nm(cur(t)))+'</b></div></div><span class="tag late">مطلوبة</span></div>').join(""):'<div class="card mu">كلشي مدار 🎉</div>');
+ h+='<h2>خاصنا نشريو</h2><div class="card">'+(need.length?need.map(i=>esc(i.n)).join("، "):'<span class="mu">لا شيء</span>')+"</div>";
+ if(S.loaded.exps)h+='<div class="card row"><span>مجموع المصاريف</span><span class="num">'+tot+" درهم</span></div>";
+ h+='<h2>'+esc(S.house?S.house.n:"الدار")+' · الأعضاء ('+S.members.length+')</h2><div class="card">'+S.members.map(x=>esc(x.n)+(S.house&&S.house.admin===x.id?' <span class="tag">مسؤول</span>':"")).join("، ")+'<div class="mu" style="margin-top:8px">رمز الدعوة (شاركو مع الأعضاء):</div><div class="code">'+esc(H)+"</div></div>";
+ h+='<h2>آخر العمليات</h2>'+(S.log.slice(0,3).map(l=>'<div class="card"><b>'+esc(nm(l.uid))+"</b> "+esc(l.txt)+'<div class="mu">'+fmt(l.at)+"</div></div>").join("")||'<div class="card mu">لا توجد عمليات بعد</div>');
+ h+='<div style="margin-top:14px"><button class="s" data-leave="1">خروج من هاد الدار</button></div>';
+ $("home").innerHTML=h;
+ h='<h2>المهام والنوبات</h2><div class="form"><input id="tn" placeholder="مهمة جديدة"><select id="tf"><option>يومية</option><option>أسبوعية</option><option>شهرية</option></select><button id="ta">إضافة</button></div>';
+ h+=S.tasks.map(t=>'<div class="card"><div class="row"><b>'+esc(t.n)+'</b><span class="tag">'+esc(t.f)+'</span></div><div class="mu">النوبة الحالية: <b>'+esc(nm(cur(t)))+"</b> · التالي: "+esc(nm(nxt(t)))+'</div><div class="mu">آخر إنجاز: '+(t.last?esc(nm(t.last.uid))+" – "+fmt(t.last.at):"—")+'</div><div class="row" style="margin-top:8px"><button data-done="'+t.id+'">تم ✔</button><button class="s" data-swap="'+t.id+'">بدّل النوبة</button>'+(ad?'<button class="s late" data-del="tasks:'+t.id+'">حذف</button>':"")+"</div></div>").join("");
+ $("tasks").innerHTML=h;
+ h='<h2>لائحة المشتريات</h2><div class="form"><input id="sn" placeholder="منتج جديد"><button id="sa">إضافة</button></div>';
+ h+=S.items.map(it=>'<div class="card row"><div>'+esc(it.n)+(it.need?"":'<div class="mu">اشتراه '+esc(nm(it.by))+" · "+fmt(it.at2||it.at)+"</div>")+"</div><div>"+(it.need?'<button data-buy="'+it.id+'">اشتريته</button>':'<button class="s" data-need="'+it.id+'">خاصنا مرة أخرى</button>')+(ad?' <button class="s late" data-del="items:'+it.id+'">حذف</button>':"")+"</div></div>").join("");
+ $("shop").innerHTML=h;
+ const n=S.members.length;
+ h='<h2>تسجيل مصروف</h2><div class="form"><input id="et" placeholder="الوصف"><input id="ea" type="number" min="0" placeholder="الثمن" style="max-width:100px"><button id="eb">إضافة</button></div><div class="mu" style="margin-bottom:8px">يدفعه: '+esc(m.n)+" · التقسيم بالتساوي</div><h2>الحساب بين الأعضاء</h2>";
+ h+=!S.loaded.exps?'<div class="card mu">جاري التحميل…</div>':S.members.map(x=>{const p=S.exps.filter(e=>e.by===x.id).reduce((a,e)=>a+e.amt,0),net=p-tot/n;return'<div class="card row"><span>'+esc(x.n)+'</span><span class="num '+(net<-0.5?"late":"")+'">'+(net>=0?"له ":"عليه ")+Math.abs(net).toFixed(2)+" د</span></div>"}).join("");
+ h+="<h2>السجل</h2>"+(S.exps.map(e=>'<div class="card row"><div>'+esc(e.t)+'<div class="mu">'+esc(nm(e.by))+" · "+fmt(e.at)+'</div></div><b>'+esc(e.amt)+" د</b></div>").join("")||'<div class="card mu">لا مصاريف</div>');
+ $("exp").innerHTML=h;
+ const types=["","مهمة","مشتريات","مصاريف"],L=S.log.filter(l=>!S.flt||l.type===S.flt);
+ h='<h2>سجل الأنشطة</h2><div class="form"><select id="lf">'+types.map(t=>'<option value="'+t+'"'+(t===S.flt?" selected":"")+">"+(t||"الكل")+"</option>").join("")+"</select></div>";
+ h+=L.map(l=>'<div class="card"><div class="row"><b>'+esc(nm(l.uid))+'</b><span class="tag">'+esc(l.type)+"</span></div>"+esc(l.txt)+'<div class="mu">'+fmt(l.at)+"</div></div>").join("")||'<div class="card mu">فارغ</div>';
+ $("log").innerHTML=h;
+ restore(keep,fid);
+}
+function restore(keep,fid){
+ Object.keys(keep).forEach(k=>{const e=$(k);if(e&&k!=="lf")e.value=keep[k]});
+ if(fid){const f=$(fid);if(f&&f.tagName==="INPUT")f.focus()}
+}
+document.addEventListener("click",e=>{
+ const b=e.target.closest("button");if(!b)return;const d=b.dataset;let v;S.msg="";
+ if(d.tab){S.tab=d.tab;if(d.tab==="exp")lazyExp()}
+ else if(d.leave){lset("hm-house",null);location.reload();return}
+ else if(d.done){const t=find(S.tasks,d.done);w(updateDoc(dref("tasks",t.id),{last:{uid:UID,at:Date.now()},t:(t.t||0)+1}));addLog("مهمة","أنجز «"+t.n+"»")}
+ else if(d.swap){const t=find(S.tasks,d.swap);w(updateDoc(dref("tasks",t.id),{t:(t.t||0)+1}));addLog("مهمة","بدّل نوبة «"+t.n+"» من "+nm(cur(t))+" إلى "+nm(nxt(t)))}
+ else if(d.buy){const it=find(S.items,d.buy);w(updateDoc(dref("items",it.id),{need:0,by:UID,at2:Date.now()}));addLog("مشتريات","اشترى «"+it.n+"»")}
+ else if(d.need){const it=find(S.items,d.need);w(updateDoc(dref("items",it.id),{need:1}));addLog("مشتريات","أضاف «"+it.n+"» للائحة")}
+ else if(d.del){const p=d.del.split(":");w(deleteDoc(dref(p[0],p[1])))}
+ else if(b.id==="cb"){const hn=$("hn").value.trim(),un=$("un1").value.trim();if(!hn||!un)return;w(createHouse(hn,un));return}
+ else if(b.id==="jb2"){const c=$("hc").value.trim(),un=$("un2").value.trim();if(!c||!un)return;w(joinHouse(c,un));return}
+ else if(b.id==="jb"){v=$("jn").value.trim();if(!v)return;w(setDoc(dref("members",UID),{n:v,at:Date.now()}))}
+ else if(b.id==="ta"){v=$("tn").value.trim();if(!v)return;const idx=S.members.indexOf(me());w(addDoc(col("tasks"),{n:v,f:$("tf").value,t:idx<0?0:idx,last:null,at:Date.now()}));$("tn").value="";addLog("مهمة","أنشأ مهمة «"+v+"»")}
+ else if(b.id==="sa"){v=$("sn").value.trim();if(!v)return;w(addDoc(col("items"),{n:v,need:1,at:Date.now()}));$("sn").value="";addLog("مشتريات","أضاف «"+v+"» للائحة")}
+ else if(b.id==="eb"){const tt=$("et").value.trim(),am=parseFloat($("ea").value);if(!tt||!(am>0))return;w(addDoc(col("exps"),{t:tt,amt:am,by:UID,at:Date.now()}));$("et").value="";$("ea").value="";addLog("مصاريف","سجّل «"+tt+"» بمبلغ "+am+" د")}
+ else return;
+ render();
+});
+document.addEventListener("change",e=>{if(e.target.id==="lf"){S.flt=e.target.value;render()}});
+onAuthStateChanged(auth,u=>{
+ if(u){UID=u.uid;if(H)startHouse();render()}
+ else signInAnonymously(auth).catch(e=>{S.err="تعذر الاتصال: "+((e&&e.message)||"");render()});
+});
+render();
+</script>
+</body>
+</html>
